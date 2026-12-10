@@ -1,0 +1,856 @@
+# Paksa Split - aplikasi Android untuk memaksa split layar / jendela atas-bawah.
+# Taruh file ini di folder .github/workflows/ di repo GitHub mana saja.
+# GitHub akan otomatis membuat APK-nya. Ambil di tab Actions > Build Paksa Split > Artifacts.
+
+name: Build Paksa Split
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/paksa-split.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Siapkan Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Siapkan Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Tulis kode aplikasi
+        run: |
+          mkdir -p paksa-split && cd paksa-split
+          mkdir -p app/src/main/java/com/iwand/paksasplit app/src/main/res/drawable
+          cat > settings.gradle <<'PAKSA_EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "PaksaSplit"
+          include ':app'
+          PAKSA_EOF
+          cat > build.gradle <<'PAKSA_EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          PAKSA_EOF
+          cat > gradle.properties <<'PAKSA_EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          PAKSA_EOF
+          cat > app/build.gradle <<'PAKSA_EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.iwand.paksasplit'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.iwand.paksasplit'
+                  minSdk 28
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'dev.rikka.shizuku:api:13.1.5'
+              implementation 'dev.rikka.shizuku:provider:13.1.5'
+              implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:4.3'
+          }
+          PAKSA_EOF
+          cat > app/src/main/AndroidManifest.xml <<'PAKSA_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <queries>
+                  <package android:name="moe.shizuku.privileged.api" />
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:roundIcon="@drawable/ic_launcher"
+                  android:label="Paksa Split"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:resizeableActivity="true"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <provider
+                      android:name="rikka.shizuku.ShizukuProvider"
+                      android:authorities="${applicationId}.shizuku"
+                      android:enabled="true"
+                      android:exported="true"
+                      android:multiprocess="false"
+                      android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+              </application>
+          </manifest>
+          PAKSA_EOF
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'PAKSA_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#101418"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#FFCA28"
+                  android:pathData="M26,20h56a6,6 0 0 1 6,6v24h-68v-24a6,6 0 0 1 6,-6z" />
+              <path
+                  android:fillColor="#4FC3F7"
+                  android:pathData="M20,58h68v24a6,6 0 0 1 -6,6h-56a6,6 0 0 1 -6,-6z" />
+          </vector>
+          PAKSA_EOF
+          cat > app/src/main/java/com/iwand/paksasplit/MainActivity.java <<'PAKSA_EOF'
+          package com.iwand.paksasplit;
+
+          import android.app.Activity;
+          import android.app.ActivityOptions;
+          import android.app.AlertDialog;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.graphics.Color;
+          import android.graphics.Rect;
+          import android.graphics.Typeface;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.DisplayMetrics;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.Button;
+          import android.widget.CheckBox;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import org.lsposed.hiddenapibypass.HiddenApiBypass;
+
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
+          import java.lang.reflect.Method;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.List;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          import rikka.shizuku.Shizuku;
+
+          public class MainActivity extends Activity {
+
+              private static final int REQ_SHIZUKU = 1001;
+              private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
+              private static final Pattern BOUNDS =
+                      Pattern.compile("bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]");
+              private static final Pattern RECENT_TASK = Pattern.compile("Task\\{[0-9a-f]+ #(\\d+)");
+
+              private static Method newProcessMethod;
+
+              private final Handler ui = new Handler(Looper.getMainLooper());
+              private SharedPreferences prefs;
+              private ScrollView rootScroll;
+              private TextView tvStatus;
+              private TextView tvLog;
+              private Button btnTop;
+              private Button btnBottom;
+              private Button btnShizuku;
+              private CheckBox cbKill;
+              private volatile boolean busy = false;
+
+              private static class AppItem {
+                  String label;
+                  String pkg;
+                  String cls;
+              }
+
+              private final Shizuku.OnBinderReceivedListener binderReceived =
+                      () -> ui.post(this::refreshStatus);
+              private final Shizuku.OnBinderDeadListener binderDead =
+                      () -> ui.post(this::refreshStatus);
+              private final Shizuku.OnRequestPermissionResultListener permResult =
+                      (requestCode, grantResult) -> ui.post(() -> {
+                          refreshStatus();
+                          if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                              log("Izin Shizuku diberikan. Sekarang coba CARA 1.");
+                          } else {
+                              log("Izin Shizuku ditolak.");
+                          }
+                      });
+
+              // ------------------------------------------------------------------ lifecycle
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  prefs = getSharedPreferences("paksa_split", MODE_PRIVATE);
+                  try {
+                      HiddenApiBypass.addHiddenApiExemptions("L");
+                  } catch (Throwable ignored) {
+                  }
+                  buildUi();
+                  try {
+                      Shizuku.addBinderReceivedListenerSticky(binderReceived);
+                      Shizuku.addBinderDeadListener(binderDead);
+                      Shizuku.addRequestPermissionResultListener(permResult);
+                  } catch (Throwable t) {
+                      log("Shizuku error: " + t);
+                  }
+                  refreshStatus();
+                  log("HP: " + Build.MANUFACTURER + " " + Build.MODEL + ", Android SDK " + Build.VERSION.SDK_INT);
+                  log("Pilih Aplikasi ATAS dan BAWAH dulu, lalu tekan salah satu CARA.");
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  refreshStatus();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  try {
+                      Shizuku.removeBinderReceivedListener(binderReceived);
+                      Shizuku.removeBinderDeadListener(binderDead);
+                      Shizuku.removeRequestPermissionResultListener(permResult);
+                  } catch (Throwable ignored) {
+                  }
+                  super.onDestroy();
+              }
+
+              // ------------------------------------------------------------------ UI
+
+              private void buildUi() {
+                  int pad = dp(16);
+                  rootScroll = new ScrollView(this);
+                  rootScroll.setBackgroundColor(Color.parseColor("#101418"));
+                  LinearLayout col = new LinearLayout(this);
+                  col.setOrientation(LinearLayout.VERTICAL);
+                  col.setPadding(pad, pad, pad, pad);
+                  rootScroll.addView(col);
+
+                  col.addView(text("Paksa Split", 26, Color.WHITE, true));
+                  col.addView(text("Bagi layar jadi atas-bawah, termasuk aplikasi yang biasanya "
+                          + "nggak bisa di-split (Roblox, Setelan, dll).", 14, Color.parseColor("#B0BEC5"), false));
+
+                  col.addView(section("1. Pilih aplikasi"));
+                  btnTop = button("", v -> pickApp(true));
+                  btnBottom = button("", v -> pickApp(false));
+                  col.addView(btnTop);
+                  col.addView(btnBottom);
+                  updateAppButtons();
+
+                  col.addView(section("2. Shizuku (dipakai CARA 1 dan CARA 2)"));
+                  tvStatus = text("", 15, Color.WHITE, true);
+                  col.addView(tvStatus);
+                  btnShizuku = button("Hubungkan Shizuku", v -> onShizukuButton());
+                  col.addView(btnShizuku);
+                  col.addView(text("Cara menyalakan Shizuku (tanpa PC, tanpa root):\n"
+                          + "a. Pasang Shizuku dari Play Store.\n"
+                          + "b. Sambungkan HP ke Wi-Fi (boleh hotspot HP lain).\n"
+                          + "c. Buka Shizuku, pilih \"Mulai lewat Debugging nirkabel\" lalu tekan \"Pairing\".\n"
+                          + "d. Buka Opsi pengembang > Debugging nirkabel > nyalakan > "
+                          + "\"Sambungkan perangkat dengan kode pairing\".\n"
+                          + "e. Ketik kode 6 angka itu di notifikasi Shizuku.\n"
+                          + "f. Balik ke Shizuku, tekan \"Mulai\".\n"
+                          + "g. Balik ke sini, tekan tombol \"Minta izin Shizuku\" lalu Izinkan.\n"
+                          + "Catatan: setiap HP habis restart, Shizuku harus di-Mulai lagi.",
+                          13, Color.parseColor("#B0BEC5"), false));
+
+                  cbKill = new CheckBox(this);
+                  cbKill.setText("Tutup dulu kedua aplikasi sebelum dibuka "
+                          + "(lebih ampuh, tapi aplikasinya mulai dari awal)");
+                  cbKill.setTextColor(Color.WHITE);
+                  cbKill.setChecked(prefs.getBoolean("kill", false));
+                  cbKill.setOnCheckedChangeListener((buttonView, isChecked) ->
+                          prefs.edit().putBoolean("kill", isChecked).apply());
+                  col.addView(cbKill);
+
+                  col.addView(section("3. Jalankan"));
+                  col.addView(button("CARA 1: Split layar paksa (Shizuku)", v -> runShizukuCara(1)));
+                  col.addView(button("CARA 2: Jendela atas-bawah (Shizuku)", v -> runShizukuCara(2)));
+                  col.addView(button("CARA 3: Jendela atas-bawah (tanpa Shizuku)", v -> runCara3()));
+                  col.addView(button("Nyalakan setelan paksa saja (Shizuku)", v -> runShizukuCara(0)));
+
+                  col.addView(section("Log (kirim ke Claude kalau gagal)"));
+                  tvLog = text("", 12, Color.parseColor("#A5D6A7"), false);
+                  tvLog.setTypeface(Typeface.MONOSPACE);
+                  tvLog.setTextIsSelectable(true);
+                  tvLog.setBackgroundColor(Color.BLACK);
+                  tvLog.setPadding(dp(8), dp(8), dp(8), dp(8));
+                  col.addView(tvLog);
+                  col.addView(button("Salin log", v -> copyLog()));
+                  col.addView(button("Hapus log", v -> tvLog.setText("")));
+
+                  setContentView(rootScroll);
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              private TextView text(String s, int sp, int color, boolean bold) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(sp);
+                  t.setTextColor(color);
+                  if (bold) {
+                      t.setTypeface(Typeface.DEFAULT_BOLD);
+                  }
+                  t.setPadding(0, dp(4), 0, dp(4));
+                  return t;
+              }
+
+              private TextView section(String s) {
+                  TextView t = text(s, 17, Color.parseColor("#FFCA28"), true);
+                  t.setPadding(0, dp(18), 0, dp(4));
+                  return t;
+              }
+
+              private Button button(String s, View.OnClickListener l) {
+                  Button b = new Button(this);
+                  b.setText(s);
+                  b.setAllCaps(false);
+                  b.setOnClickListener(l);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  lp.topMargin = dp(6);
+                  b.setLayoutParams(lp);
+                  return b;
+              }
+
+              private void toast(String s) {
+                  Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+              }
+
+              private void log(String s) {
+                  ui.post(() -> {
+                      if (tvLog == null) {
+                          return;
+                      }
+                      tvLog.append(s + "\n");
+                      rootScroll.post(() -> rootScroll.fullScroll(View.FOCUS_DOWN));
+                  });
+              }
+
+              private void copyLog() {
+                  ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                  if (cm != null) {
+                      cm.setPrimaryClip(ClipData.newPlainText("log paksa split", tvLog.getText()));
+                      toast("Log disalin");
+                  }
+              }
+
+              // ------------------------------------------------------------------ app picker
+
+              private void pickApp(boolean top) {
+                  PackageManager pm = getPackageManager();
+                  Intent query = new Intent(Intent.ACTION_MAIN);
+                  query.addCategory(Intent.CATEGORY_LAUNCHER);
+                  List<ResolveInfo> list = pm.queryIntentActivities(query, 0);
+                  final List<AppItem> apps = new ArrayList<>();
+                  for (ResolveInfo r : list) {
+                      if (r.activityInfo == null) {
+                          continue;
+                      }
+                      if (getPackageName().equals(r.activityInfo.packageName)) {
+                          continue;
+                      }
+                      AppItem a = new AppItem();
+                      a.label = String.valueOf(r.loadLabel(pm));
+                      a.pkg = r.activityInfo.packageName;
+                      a.cls = r.activityInfo.name;
+                      apps.add(a);
+                  }
+                  Collections.sort(apps, (x, y) -> x.label.compareToIgnoreCase(y.label));
+                  String[] names = new String[apps.size()];
+                  for (int i = 0; i < apps.size(); i++) {
+                      names[i] = apps.get(i).label;
+                  }
+                  new AlertDialog.Builder(this)
+                          .setTitle(top ? "Pilih Aplikasi ATAS" : "Pilih Aplikasi BAWAH")
+                          .setItems(names, (dialog, which) -> {
+                              AppItem a = apps.get(which);
+                              String p = top ? "top" : "bot";
+                              prefs.edit()
+                                      .putString(p + "_pkg", a.pkg)
+                                      .putString(p + "_cls", a.cls)
+                                      .putString(p + "_label", a.label)
+                                      .apply();
+                              updateAppButtons();
+                          })
+                          .setNegativeButton("Batal", null)
+                          .show();
+              }
+
+              private void updateAppButtons() {
+                  btnTop.setText("Aplikasi ATAS: " + prefs.getString("top_label", "(belum dipilih)"));
+                  btnBottom.setText("Aplikasi BAWAH: " + prefs.getString("bot_label", "(belum dipilih)"));
+              }
+
+              private boolean checkApps() {
+                  String a = prefs.getString("top_pkg", null);
+                  String b = prefs.getString("bot_pkg", null);
+                  if (a == null || b == null) {
+                      toast("Pilih Aplikasi ATAS dan BAWAH dulu");
+                      log("Pilih Aplikasi ATAS dan BAWAH dulu.");
+                      return false;
+                  }
+                  if (a.equals(b)) {
+                      toast("Aplikasi ATAS dan BAWAH harus beda");
+                      return false;
+                  }
+                  return true;
+              }
+
+              private String comp(String p) {
+                  return prefs.getString(p + "_pkg", "") + "/" + prefs.getString(p + "_cls", "");
+              }
+
+              // ------------------------------------------------------------------ Shizuku
+
+              private boolean shizukuInstalled() {
+                  try {
+                      getPackageManager().getPackageInfo(SHIZUKU_PKG, 0);
+                      return true;
+                  } catch (Throwable t) {
+                      return false;
+                  }
+              }
+
+              private boolean shizukuAlive() {
+                  try {
+                      return Shizuku.pingBinder();
+                  } catch (Throwable t) {
+                      return false;
+                  }
+              }
+
+              private boolean shizukuGranted() {
+                  try {
+                      if (!shizukuAlive() || Shizuku.isPreV11()) {
+                          return false;
+                      }
+                      return Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+                  } catch (Throwable t) {
+                      return false;
+                  }
+              }
+
+              private void refreshStatus() {
+                  if (tvStatus == null || btnShizuku == null) {
+                      return;
+                  }
+                  if (shizukuGranted()) {
+                      tvStatus.setText("Shizuku: SIAP");
+                      tvStatus.setTextColor(Color.parseColor("#81C784"));
+                      btnShizuku.setText("Shizuku sudah siap");
+                  } else if (shizukuAlive()) {
+                      tvStatus.setText("Shizuku: jalan, tapi aplikasi ini BELUM DIIZINKAN");
+                      tvStatus.setTextColor(Color.parseColor("#FFB74D"));
+                      btnShizuku.setText("Minta izin Shizuku");
+                  } else if (shizukuInstalled()) {
+                      tvStatus.setText("Shizuku: terpasang tapi BELUM JALAN (lihat langkah c-f)");
+                      tvStatus.setTextColor(Color.parseColor("#E57373"));
+                      btnShizuku.setText("Buka aplikasi Shizuku");
+                  } else {
+                      tvStatus.setText("Shizuku: BELUM TERPASANG");
+                      tvStatus.setTextColor(Color.parseColor("#E57373"));
+                      btnShizuku.setText("Pasang Shizuku (Play Store)");
+                  }
+              }
+
+              private void onShizukuButton() {
+                  if (shizukuGranted()) {
+                      toast("Shizuku sudah siap");
+                      return;
+                  }
+                  if (shizukuAlive()) {
+                      try {
+                          Shizuku.requestPermission(REQ_SHIZUKU);
+                      } catch (Throwable t) {
+                          log("Gagal minta izin: " + t);
+                      }
+                      return;
+                  }
+                  if (shizukuInstalled()) {
+                      Intent i = getPackageManager().getLaunchIntentForPackage(SHIZUKU_PKG);
+                      if (i != null) {
+                          startActivity(i);
+                      }
+                      return;
+                  }
+                  try {
+                      startActivity(new Intent(Intent.ACTION_VIEW,
+                              Uri.parse("market://details?id=" + SHIZUKU_PKG)));
+                  } catch (Throwable t) {
+                      try {
+                          startActivity(new Intent(Intent.ACTION_VIEW,
+                                  Uri.parse("https://play.google.com/store/apps/details?id=" + SHIZUKU_PKG)));
+                      } catch (Throwable t2) {
+                          toast("Tidak bisa membuka Play Store");
+                      }
+                  }
+              }
+
+              /** Menjalankan perintah shell dengan hak ADB lewat Shizuku. */
+              private String sh(String cmd) {
+                  try {
+                      if (newProcessMethod == null) {
+                          newProcessMethod = Shizuku.class.getDeclaredMethod(
+                                  "newProcess", String[].class, String[].class, String.class);
+                          newProcessMethod.setAccessible(true);
+                      }
+                      Process p = (Process) newProcessMethod.invoke(
+                              null, new String[]{"sh", "-c", cmd + " 2>&1"}, null, null);
+                      StringBuilder sb = new StringBuilder();
+                      BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                      String line;
+                      while ((line = r.readLine()) != null) {
+                          sb.append(line).append('\n');
+                      }
+                      r.close();
+                      p.waitFor();
+                      return sb.toString().trim();
+                  } catch (Throwable t) {
+                      Throwable c = t.getCause() != null ? t.getCause() : t;
+                      return "ERROR: " + c;
+                  }
+              }
+
+              private String shLog(String cmd) {
+                  log("$ " + cmd);
+                  String out = sh(cmd);
+                  if (!out.isEmpty()) {
+                      log(out.length() > 600 ? out.substring(0, 600) + "\n...(dipotong)" : out);
+                  }
+                  return out;
+              }
+
+              private static void sleep(long ms) {
+                  try {
+                      Thread.sleep(ms);
+                  } catch (InterruptedException ignored) {
+                  }
+              }
+
+              private void ensureFlags() {
+                  log("Menyalakan setelan paksa...");
+                  shLog("settings put global force_resizable_activities 1");
+                  shLog("settings put global enable_freeform_support 1");
+                  shLog("settings put global enable_non_resizable_multi_window 1");
+                  log("force_resizable_activities = " + sh("settings get global force_resizable_activities"));
+                  log("enable_freeform_support = " + sh("settings get global enable_freeform_support"));
+              }
+
+              /** Cari nomor task sebuah aplikasi. */
+              private int findTask(String pkg) {
+                  String out = sh("am stack list");
+                  Matcher m = Pattern.compile("taskId=(\\d+): " + Pattern.quote(pkg) + "/").matcher(out);
+                  if (m.find()) {
+                      return Integer.parseInt(m.group(1));
+                  }
+                  String rec = sh("dumpsys activity recents");
+                  for (String line : rec.split("\n")) {
+                      if (line.contains(pkg)) {
+                          Matcher m2 = RECENT_TASK.matcher(line);
+                          if (m2.find()) {
+                              return Integer.parseInt(m2.group(1));
+                          }
+                      }
+                  }
+                  return -1;
+              }
+
+              /** Ukuran jendela aplikasi sekarang: {kiri, atas, kanan, bawah}, atau null. */
+              private int[] boundsOf(String pkg) {
+                  String out = sh("am stack list");
+                  for (String line : out.split("\n")) {
+                      if (line.contains(": " + pkg + "/")) {
+                          Matcher m = BOUNDS.matcher(line);
+                          if (m.find()) {
+                              return new int[]{
+                                      Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
+                                      Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4))};
+                          }
+                      }
+                  }
+                  return null;
+              }
+
+              /** true kalau aplikasi sudah tidak layar penuh lagi. */
+              private boolean report(String pkg, String name, int[] screen) {
+                  int[] b = boundsOf(pkg);
+                  if (b == null) {
+                      log(name + ": ukuran jendela tidak terbaca");
+                      return false;
+                  }
+                  long w = b[2] - b[0];
+                  long h = b[3] - b[1];
+                  log(name + ": jendela " + w + "x" + h + " (layar " + screen[0] + "x" + screen[1] + ")");
+                  if (w <= 0 || h <= 0) {
+                      return false;
+                  }
+                  return w * h < (long) screen[0] * screen[1] * 8 / 10;
+              }
+
+              private int[] screen() {
+                  DisplayMetrics dm = new DisplayMetrics();
+                  getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                  return new int[]{dm.widthPixels, dm.heightPixels};
+              }
+
+              private void runShizukuCara(int cara) {
+                  if (busy) {
+                      toast("Tunggu, masih jalan...");
+                      return;
+                  }
+                  if (!shizukuGranted()) {
+                      toast("Shizuku belum siap");
+                      log("Shizuku belum siap. Ikuti langkah di bagian 2 dulu.");
+                      return;
+                  }
+                  if (cara != 0 && !checkApps()) {
+                      return;
+                  }
+                  final String topPkg = prefs.getString("top_pkg", "");
+                  final String botPkg = prefs.getString("bot_pkg", "");
+                  final String topComp = comp("top");
+                  final String botComp = comp("bot");
+                  final boolean kill = cbKill.isChecked();
+                  final int[] scr = screen();
+                  busy = true;
+                  log("===== " + (cara == 0 ? "SETELAN PAKSA" : "CARA " + cara) + " mulai =====");
+                  new Thread(() -> {
+                      try {
+                          ensureFlags();
+                          if (cara == 1) {
+                              doSplit(topPkg, topComp, botPkg, botComp, kill, scr);
+                          } else if (cara == 2) {
+                              doFreeform(topPkg, topComp, botPkg, botComp, kill, scr);
+                          }
+                      } catch (Throwable t) {
+                          log("ERROR: " + t);
+                      } finally {
+                          busy = false;
+                          log("===== selesai =====");
+                      }
+                  }).start();
+              }
+
+              private void killBoth(String topPkg, String botPkg) {
+                  shLog("am force-stop " + topPkg);
+                  shLog("am force-stop " + botPkg);
+                  sleep(800);
+              }
+
+              /** CARA 1: suruh sistem split layar langsung lewat WMShell. */
+              private void doSplit(String topPkg, String topComp, String botPkg, String botComp,
+                                   boolean kill, int[] scr) {
+                  if (kill) {
+                      killBoth(topPkg, botPkg);
+                  }
+                  log("Buka aplikasi ATAS dulu...");
+                  shLog("am start -n '" + topComp + "'");
+                  sleep(3500);
+                  log("Buka aplikasi BAWAH...");
+                  shLog("am start -n '" + botComp + "'");
+                  sleep(2500);
+                  int id = findTask(topPkg);
+                  log("Nomor task aplikasi ATAS: " + id);
+                  if (id < 0) {
+                      log("Task aplikasi ATAS tidak ketemu. Coba tekan CARA 1 lagi.");
+                      return;
+                  }
+                  String base = "dumpsys activity service SystemUIService WMShell ";
+                  String old = base + "moveToSideStage " + id + " 0";
+                  String neu = base + "splitscreen moveToSideStage " + id + " 0";
+                  boolean newFirst = Build.VERSION.SDK_INT >= 34;
+                  log("Paksa masuk split...");
+                  shLog(newFirst ? neu : old);
+                  sleep(2000);
+                  boolean ok = report(topPkg, "ATAS", scr);
+                  if (!ok) {
+                      log("Belum split, coba perintah cadangan...");
+                      shLog(newFirst ? old : neu);
+                      sleep(2000);
+                      ok = report(topPkg, "ATAS", scr);
+                  }
+                  report(botPkg, "BAWAH", scr);
+                  if (ok) {
+                      log(">>> BERHASIL: layar sudah terbagi.");
+                  } else {
+                      log(">>> Split ditolak sistem. Coba CARA 2.");
+                  }
+              }
+
+              /** CARA 2: buka kedua aplikasi sebagai jendela bebas lalu atur ukurannya. */
+              private void doFreeform(String topPkg, String topComp, String botPkg, String botComp,
+                                      boolean kill, int[] scr) {
+                  if (kill) {
+                      killBoth(topPkg, botPkg);
+                  }
+                  int w = scr[0];
+                  int h = scr[1];
+                  Rect rTop = w > h ? new Rect(0, 0, w / 2, h) : new Rect(0, 0, w, h / 2);
+                  Rect rBot = w > h ? new Rect(w / 2, 0, w, h) : new Rect(0, h / 2, w, h);
+
+                  log("Buka aplikasi ATAS sebagai jendela...");
+                  shLog("am start --windowingMode 5 -n '" + topComp + "'");
+                  sleep(3500);
+                  int idTop = findTask(topPkg);
+                  log("Nomor task ATAS: " + idTop);
+                  if (idTop >= 0) {
+                      shLog("am task resize " + idTop + " " + rTop.left + " " + rTop.top + " "
+                              + rTop.right + " " + rTop.bottom);
+                  }
+                  sleep(800);
+
+                  log("Buka aplikasi BAWAH sebagai jendela...");
+                  shLog("am start --windowingMode 5 -n '" + botComp + "'");
+                  sleep(2500);
+                  int idBot = findTask(botPkg);
+                  log("Nomor task BAWAH: " + idBot);
+                  if (idBot >= 0) {
+                      shLog("am task resize " + idBot + " " + rBot.left + " " + rBot.top + " "
+                              + rBot.right + " " + rBot.bottom);
+                  }
+                  sleep(1200);
+
+                  boolean okTop = report(topPkg, "ATAS", scr);
+                  boolean okBot = report(botPkg, "BAWAH", scr);
+                  if (okTop && okBot) {
+                      log(">>> BERHASIL: dua jendela atas-bawah.");
+                  } else {
+                      log(">>> Belum berhasil. Centang \"Tutup dulu\" lalu coba lagi, "
+                              + "atau restart HP sekali, nyalakan Shizuku lagi, lalu coba lagi.");
+                  }
+              }
+
+              // ------------------------------------------------------------------ CARA 3
+
+              private Intent launchIntent(String p) {
+                  Intent i = new Intent(Intent.ACTION_MAIN);
+                  i.addCategory(Intent.CATEGORY_LAUNCHER);
+                  i.setComponent(new ComponentName(prefs.getString(p + "_pkg", ""),
+                          prefs.getString(p + "_cls", "")));
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  return i;
+              }
+
+              private void startWindowed(Intent intent, Rect r, String name) {
+                  ActivityOptions o = ActivityOptions.makeBasic();
+                  boolean modeSet = false;
+                  try {
+                      Method m = ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class);
+                      m.invoke(o, 5);
+                      modeSet = true;
+                  } catch (Throwable t) {
+                      try {
+                          HiddenApiBypass.invoke(ActivityOptions.class, o, "setLaunchWindowingMode", 5);
+                          modeSet = true;
+                      } catch (Throwable t2) {
+                          log("Mode jendela tidak bisa dipasang: " + t2);
+                      }
+                  }
+                  o.setLaunchBounds(r);
+                  try {
+                      startActivity(intent, o.toBundle());
+                      log("Dibuka " + name + (modeSet ? " (mode jendela)" : " (biasa)"));
+                  } catch (Throwable t) {
+                      log("Gagal membuka " + name + ": " + t);
+                  }
+              }
+
+              private void runCara3() {
+                  if (!checkApps()) {
+                      return;
+                  }
+                  int[] scr = screen();
+                  int w = scr[0];
+                  int h = scr[1];
+                  final Rect rTop = w > h ? new Rect(0, 0, w / 2, h) : new Rect(0, 0, w, h / 2);
+                  final Rect rBot = w > h ? new Rect(w / 2, 0, w, h) : new Rect(0, h / 2, w, h);
+                  final Intent top = launchIntent("top");
+                  final Intent bot = launchIntent("bot");
+                  log("===== CARA 3 mulai (tanpa Shizuku) =====");
+                  startWindowed(top, rTop, "ATAS");
+                  ui.postDelayed(() -> {
+                      startWindowed(bot, rBot, "BAWAH");
+                      log("Lihat layar: kalau muncul dua jendela berarti berhasil. "
+                              + "Kalau tetap layar penuh, pakai CARA 1 atau CARA 2.");
+                  }, 2500);
+              }
+          }
+          PAKSA_EOF
+          find . -type f | sort
+
+      - name: Build APK
+        working-directory: paksa-split
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaksaSplit-APK
+          path: paksa-split/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
